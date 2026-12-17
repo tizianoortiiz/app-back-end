@@ -32,7 +32,7 @@ return [
         'numbers' => 'La contraseña debe incluir al menos un número.',
     ],
     'attributes' => [
-        'name' => 'nombre', 'password' => 'contraseña', 'birth_date' => 'fecha de nacimiento',
+        'name' => 'nombre', 'title' => 'título', 'password' => 'contraseña', 'birth_date' => 'fecha de nacimiento',
         'gender' => 'género', 'role' => 'rol', 'file' => 'archivo', 'captured_at' => 'fecha de captura',
         'description' => 'descripción',
     ],

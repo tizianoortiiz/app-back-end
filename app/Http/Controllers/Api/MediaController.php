@@ -3,90 +3,77 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\UploadMediaRequest;
+use App\Http\Resources\BabyMediaResource;
 use App\Models\Album;
+use App\Models\Baby;
 use App\Models\BabyMedia;
-use App\Models\BabyMember;
+use App\Services\Media\MediaService;
+use App\Services\Media\MediaStorage;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpFoundation\Response;
 
 class MediaController extends Controller
 {
-    private function authorizeAlbum(Request $request, Album $album): void
+    public function __construct(private MediaService $media) {}
+
+    public function index(Baby $baby, Album $album)
     {
-        $member = BabyMember::where('baby_id', $album->baby_id)
-            ->where('user_id', $request->user()->id)
-            ->first();
+        Gate::authorize('view', $album);
 
-        abort_unless($member, 403, 'No tenes acceso a este album.');
-
-        if ($album->type === 'personal' &&
-            $album->created_by !== $request->user()->id &&
-            $member->role !== 'parent') {
-            abort(403, 'Este album personal pertenece a otro familiar.');
-        }
+        return BabyMediaResource::collection(
+            $album->media()->with('uploader')->orderByDesc('captured_at')->orderByDesc('baby_media.id')->paginate(30),
+        );
     }
 
-    public function index(Request $request, Album $album)
+    public function store(UploadMediaRequest $request, Baby $baby, Album $album): JsonResponse
     {
-        $this->authorizeAlbum($request, $album);
+        $media = $this->media->upload($album, $request->user(), $request->file('file'), $request->validated('captured_at'));
+
+        return (new BabyMediaResource($media))->response()->setStatusCode(201);
+    }
+
+    /** Agrega a este álbum un archivo que ya existe. */
+    public function attach(Request $request, Baby $baby, Album $album): JsonResponse
+    {
+        Gate::authorize('contribute', $album);
+        $data = $request->validate(['media_id' => ['required', 'integer']]);
+
+        // Solo archivos de este bebé; los que no puede compartir se tratan como inexistentes.
+        $media = $baby->media()->find($data['media_id']);
+        abort_if(! $media || ! $this->media->canShare($request->user(), $baby, $media), 404);
+
+        $this->media->attach($album, $media);
+
+        return (new BabyMediaResource($media))->response()->setStatusCode(200);
+    }
+
+    public function show(Baby $baby, Album $album, BabyMedia $media): BabyMediaResource
+    {
+        Gate::authorize('view', $album);
+
+        return new BabyMediaResource($media);
+    }
+
+    public function download(Request $request, Baby $baby, Album $album, BabyMedia $media, MediaStorage $storage): Response
+    {
+        Gate::authorize('view', $album);
+        abort_unless($storage->exists($media->disk, $media->path), 404, 'El archivo no está disponible.');
+
+        return $storage->response($media->disk, $media->path, $media->original_name, $media->mime_type,
+            attachment: ! $request->boolean('inline'));
+    }
+
+    public function destroy(Baby $baby, Album $album, BabyMedia $media): JsonResponse
+    {
+        Gate::authorize('removeMedia', [$album, $media]);
+        $purged = $this->media->removeFromAlbum($album, $media);
 
         return response()->json([
-            'data' => $album->media()->with('uploader')->latest()->get(),
+            'message' => $purged ? 'Archivo eliminado definitivamente.' : 'Archivo quitado de este álbum.',
+            'data' => ['permanently_deleted' => $purged],
         ]);
-    }
-
-    public function store(Request $request, Album $album)
-    {
-        $this->authorizeAlbum($request, $album);
-
-        $data = $request->validate([
-            'file' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic,mp4,mov,webm', 'max:102400'],
-            'captured_at' => ['nullable', 'date'],
-        ]);
-
-        $file = $data['file'];
-        $path = $file->store("private/babies/{$album->baby_id}/albums/{$album->id}");
-
-        $media = BabyMedia::create([
-            'album_id' => $album->id,
-            'uploaded_by' => $request->user()->id,
-            'path' => $path,
-            'original_name' => $file->getClientOriginalName(),
-            'mime_type' => $file->getMimeType() ?: 'application/octet-stream',
-            'size' => $file->getSize(),
-            'captured_at' => $data['captured_at'] ?? null,
-        ]);
-
-        return response()->json(['data' => $media], 201);
-    }
-
-    public function download(Request $request, BabyMedia $media)
-    {
-        $album = $media->album;
-        $this->authorizeAlbum($request, $album);
-
-        abort_unless(Storage::disk('local')->exists($media->path), 404);
-
-        return Storage::disk('local')->download($media->path, $media->original_name);
-    }
-
-    public function destroy(Request $request, BabyMedia $media)
-    {
-        $album = $media->album;
-        $this->authorizeAlbum($request, $album);
-
-        $member = BabyMember::where('baby_id', $album->baby_id)
-            ->where('user_id', $request->user()->id)->first();
-
-        abort_unless(
-            $media->uploaded_by === $request->user()->id || $member->role === 'parent',
-            403,
-            'No tenes permiso para eliminar este archivo.'
-        );
-
-        Storage::disk('local')->delete($media->path);
-        $media->delete();
-
-        return response()->json(['message' => 'Archivo eliminado.']);
     }
 }
