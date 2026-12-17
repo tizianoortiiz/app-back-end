@@ -20,9 +20,7 @@ Route::prefix('auth')->group(function () {
 });
 
 Route::middleware('auth:sanctum')->group(function () {
-    Route::get('/babies', [BabyController::class, 'index']);
-    Route::post('/babies', [BabyController::class, 'store']);
-    Route::get('/babies/{baby}', [BabyController::class, 'show']);
+    Route::apiResource('babies', BabyController::class)->whereNumber('baby');
 
     Route::post('/babies/{baby}/invitations', [InvitationController::class, 'store']);
     Route::post('/invitations/accept', [InvitationController::class, 'accept']);

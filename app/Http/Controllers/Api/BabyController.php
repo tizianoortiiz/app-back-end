@@ -3,79 +3,52 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\BabyRequest;
+use App\Http\Resources\BabyResource;
 use App\Models\Baby;
-use App\Models\BabyMember;
-use App\Models\Album;
+use App\Services\BabyService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class BabyController extends Controller
 {
+    public function __construct(private BabyService $babies) {}
+
     public function index(Request $request)
     {
-        $babies = Baby::whereHas('members', function ($query) use ($request) {
-            $query->where('user_id', $request->user()->id);
-        })->with('members')->latest()->get();
+        $babies = Baby::whereHas('members', fn ($q) => $q->where('user_id', $request->user()->id))
+            ->orderBy('id')->get();
 
-        return response()->json(['data' => $babies]);
+        return BabyResource::collection($babies);
     }
 
-    public function store(Request $request)
+    public function store(BabyRequest $request): JsonResponse
     {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
-        ]);
+        $baby = $this->babies->create($request->user(), $request->validated());
 
-        $baby = DB::transaction(function () use ($request, $data) {
-            $baby = Baby::create([
-                ...$data,
-                'created_by' => $request->user()->id,
-            ]);
-
-            BabyMember::create([
-                'baby_id' => $baby->id,
-                'user_id' => $request->user()->id,
-                'role' => 'parent',
-            ]);
-
-            Album::create([
-                'baby_id' => $baby->id,
-                'created_by' => $request->user()->id,
-                'title' => 'Album general',
-                'type' => 'general',
-            ]);
-
-            Album::create([
-                'baby_id' => $baby->id,
-                'created_by' => $request->user()->id,
-                'title' => 'Mi album',
-                'type' => 'personal',
-            ]);
-
-            return $baby;
-        });
-
-        return response()->json(['data' => $baby], 201);
+        return (new BabyResource($baby))->response()->setStatusCode(201);
     }
 
-    public function show(Request $request, Baby $baby)
+    public function show(Baby $baby): BabyResource
     {
-        $this->ensureMember($request, $baby);
+        Gate::authorize('view', $baby);
 
-        return response()->json([
-            'data' => $baby->load('members', 'albums'),
-        ]);
+        return new BabyResource($baby);
     }
 
-    public function ensureMember(Request $request, Baby $baby): BabyMember
+    public function update(BabyRequest $request, Baby $baby): BabyResource
     {
-        $member = BabyMember::where('baby_id', $baby->id)
-            ->where('user_id', $request->user()->id)
-            ->first();
+        $baby->update($request->validated());
 
-        abort_unless($member, 403, 'No tenes acceso a este perfil.');
+        return new BabyResource($baby);
+    }
 
-        return $member;
+    public function destroy(Baby $baby): JsonResponse
+    {
+        Gate::authorize('manage', $baby);
+        $this->babies->delete($baby);
+
+        return response()->json(['message' => 'Perfil eliminado.']);
     }
 }
