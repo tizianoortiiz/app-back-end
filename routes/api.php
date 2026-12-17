@@ -24,13 +24,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::apiResource('babies', BabyController::class)->whereNumber('baby');
 
     // scopeBindings: el miembro debe pertenecer al bebé de la URL.
-    Route::prefix('babies/{baby}')->whereNumber(['baby', 'member'])->scopeBindings()->group(function () {
+    Route::prefix('babies/{baby}')->whereNumber(['baby', 'member', 'invitation'])->scopeBindings()->group(function () {
         Route::get('/family', [FamilyController::class, 'index']);
         Route::delete('/family/{member}', [FamilyController::class, 'destroy']);
+
+        Route::get('/invitations', [InvitationController::class, 'index']);
+        Route::post('/invitations', [InvitationController::class, 'store']);
+        Route::delete('/invitations/{invitation}', [InvitationController::class, 'destroy']);
     });
 
-    Route::post('/babies/{baby}/invitations', [InvitationController::class, 'store']);
-    Route::post('/invitations/accept', [InvitationController::class, 'accept']);
+    Route::post('/invitations/accept', [InvitationController::class, 'accept'])->middleware('throttle:invitations');
 
     Route::get('/babies/{baby}/albums', [AlbumController::class, 'index']);
     Route::post('/babies/{baby}/albums', [AlbumController::class, 'store']);

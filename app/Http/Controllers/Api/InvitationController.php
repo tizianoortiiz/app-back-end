@@ -3,90 +3,51 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\InvitationRequest;
+use App\Http\Resources\BabyInvitationResource;
+use App\Http\Resources\BabyResource;
 use App\Models\Baby;
-use App\Models\BabyMember;
 use App\Models\BabyInvitation;
-use App\Models\Album;
+use App\Services\InvitationService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Gate;
 
 class InvitationController extends Controller
 {
-    public function store(Request $request, Baby $baby)
+    public function __construct(private InvitationService $invitations) {}
+
+    public function index(Baby $baby)
     {
-        $member = BabyMember::where('baby_id', $baby->id)
-            ->where('user_id', $request->user()->id)
-            ->first();
+        Gate::authorize('manage', $baby);
 
-        abort_unless($member && $member->role === 'parent', 403, 'Solo un padre puede invitar familiares.');
-
-        $data = $request->validate([
-            'email' => ['nullable', 'email', 'max:255'],
-            'role' => ['required', 'in:parent,grandparent,uncle_aunt,godparent,family'],
-        ]);
-
-        $plainToken = Str::random(64);
-
-        $invitation = BabyInvitation::create([
-            'baby_id' => $baby->id,
-            'invited_by' => $request->user()->id,
-            'email' => $data['email'] ?? null,
-            'role' => $data['role'],
-            'token_hash' => hash('sha256', $plainToken),
-            'expires_at' => now()->addDays(7),
-        ]);
-
-        return response()->json([
-            'message' => 'Invitacion creada. Compartí este token por un canal privado.',
-            'invitation_id' => $invitation->id,
-            'token' => $plainToken,
-            'expires_at' => $invitation->expires_at,
-        ], 201);
+        return BabyInvitationResource::collection($baby->invitations()->latest('id')->get());
     }
 
-    public function accept(Request $request)
+    public function store(InvitationRequest $request, Baby $baby): JsonResponse
     {
-        $data = $request->validate([
-            'token' => ['required', 'string'],
-        ]);
+        [$invitation, $token] = $this->invitations->create(
+            $baby, $request->user(), $request->validated('email'), $request->validated('role'),
+        );
 
-        $invitation = BabyInvitation::where('token_hash', hash('sha256', $data['token']))
-            ->whereNull('accepted_at')
-            ->first();
+        return (new BabyInvitationResource($invitation))
+            ->additional(['token' => $token, 'message' => 'Guardá el token: no se vuelve a mostrar.'])
+            ->response()->setStatusCode(201);
+    }
 
-        abort_unless($invitation, 404, 'La invitacion no existe o ya fue utilizada.');
-        abort_if($invitation->expires_at && $invitation->expires_at->isPast(), 410, 'La invitacion vencio.');
+    public function destroy(Baby $baby, BabyInvitation $invitation): JsonResponse
+    {
+        Gate::authorize('manage', $baby);
+        abort_if($invitation->accepted_at !== null, 409, 'La invitación ya fue utilizada.');
+        $invitation->delete();
 
-        if ($invitation->email) {
-            abort_unless(
-                strtolower($invitation->email) === strtolower($request->user()->email),
-                403,
-                'La invitacion corresponde a otro correo.'
-            );
-        }
+        return response()->json(['message' => 'Invitación revocada.']);
+    }
 
-        DB::transaction(function () use ($request, $invitation) {
-            BabyMember::firstOrCreate(
-                [
-                    'baby_id' => $invitation->baby_id,
-                    'user_id' => $request->user()->id,
-                ],
-                ['role' => $invitation->role]
-            );
+    public function accept(Request $request): BabyResource
+    {
+        $data = $request->validate(['token' => ['required', 'string', 'size:64']]);
 
-            Album::firstOrCreate(
-                [
-                    'baby_id' => $invitation->baby_id,
-                    'created_by' => $request->user()->id,
-                    'type' => 'personal',
-                ],
-                ['title' => 'Mi album']
-            );
-
-            $invitation->update(['accepted_at' => now()]);
-        });
-
-        return response()->json(['message' => 'Invitacion aceptada. Ya tenes acceso al perfil.']);
+        return new BabyResource($this->invitations->accept($request->user(), $data['token']));
     }
 }
