@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BabyController;
 use App\Http\Controllers\Api\InvitationController;
 use App\Http\Controllers\Api\AlbumController;
 use App\Http\Controllers\Api\MediaController;
+use App\Http\Controllers\Api\FamilyController;
 
 Route::prefix('auth')->group(function () {
     Route::middleware('throttle:auth')->group(function () {
@@ -21,6 +22,12 @@ Route::prefix('auth')->group(function () {
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::apiResource('babies', BabyController::class)->whereNumber('baby');
+
+    // scopeBindings: el miembro debe pertenecer al bebé de la URL.
+    Route::prefix('babies/{baby}')->whereNumber(['baby', 'member'])->scopeBindings()->group(function () {
+        Route::get('/family', [FamilyController::class, 'index']);
+        Route::delete('/family/{member}', [FamilyController::class, 'destroy']);
+    });
 
     Route::post('/babies/{baby}/invitations', [InvitationController::class, 'store']);
     Route::post('/invitations/accept', [InvitationController::class, 'accept']);
