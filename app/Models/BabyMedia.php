@@ -4,19 +4,24 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class BabyMedia extends Model
 {
     protected $table = 'baby_media';
 
-    protected $fillable = [
-        'album_id', 'uploaded_by', 'path', 'original_name',
-        'mime_type', 'size', 'captured_at'
-    ];
+    protected $fillable = ['uploaded_by', 'disk', 'path', 'original_name', 'mime_type', 'type', 'size', 'captured_at'];
 
-    public function album(): BelongsTo
+    protected $hidden = ['disk', 'path'];
+
+    protected function casts(): array
     {
-        return $this->belongsTo(Album::class);
+        return ['captured_at' => 'datetime', 'size' => 'integer'];
+    }
+
+    public function baby(): BelongsTo
+    {
+        return $this->belongsTo(Baby::class);
     }
 
     public function uploader(): BelongsTo
@@ -24,8 +29,8 @@ class BabyMedia extends Model
         return $this->belongsTo(User::class, 'uploaded_by');
     }
 
-    protected function casts(): array
+    public function albums(): BelongsToMany
     {
-        return ['captured_at' => 'datetime'];
+        return $this->belongsToMany(Album::class, 'album_media', 'media_id', 'album_id')->withTimestamps();
     }
 }
